@@ -80,6 +80,11 @@ import {
   resolveDefaultAgentInstructionsBundleRole,
 } from "../services/default-agent-instructions.js";
 import { getTelemetryClient } from "../telemetry.js";
+import {
+  collectUnresolvedBlockerIds,
+  computeSharedInboxLiteAssignmentOutcome,
+  fetchAssigneesForIssueIds,
+} from "../lib/wake-assignment-outcome.js";
 import { assertEnvironmentSelectionForCompany } from "./environment-selection.js";
 import { recoveryService } from "../services/recovery/service.js";
 
@@ -1263,6 +1268,21 @@ export function agentRoutes(
       rows.map((issue) => issue.id),
     );
 
+    const blockerIds = collectUnresolvedBlockerIds(dependencyReadiness);
+    const blockerAssignees = await fetchAssigneesForIssueIds(db, req.actor.companyId, blockerIds);
+    const rowLite = rows.map((issue) => ({
+      id: issue.id,
+      status: issue.status,
+      assigneeAgentId: issue.assigneeAgentId,
+    }));
+    const assignmentOutcome = computeSharedInboxLiteAssignmentOutcome({
+      rows: rowLite,
+      dependencyReadiness,
+      blockerAssigneeByIssueId: blockerAssignees,
+      retryAttempt: 0,
+      maxRetries: 3,
+    });
+
     res.json(
       rows.map((issue) => ({
         id: issue.id,
@@ -1278,6 +1298,7 @@ export function agentRoutes(
         dependencyReady: dependencyReadiness.get(issue.id)?.isDependencyReady ?? true,
         unresolvedBlockerCount: dependencyReadiness.get(issue.id)?.unresolvedBlockerCount ?? 0,
         unresolvedBlockerIssueIds: dependencyReadiness.get(issue.id)?.unresolvedBlockerIssueIds ?? [],
+        assignmentOutcome,
       })),
     );
   });
